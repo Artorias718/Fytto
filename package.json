@@ -1,0 +1,22 @@
+{
+  "name": "fytto",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node scripts/local.js",
+    "dev": "node --watch scripts/local.js",
+    "build:demo": "node scripts/build-demo.js",
+    "import:measures": "node --env-file=.env scripts/import-measures.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  }
+}
