@@ -85,13 +85,6 @@ function exercise(d) {
   };
 }
 
-function mindful(d) {
-  if (rnd(`${d}mi`) > 0.85) return null;
-  const start = at(d, between(`${d}m0`, 13 * 60, 15 * 60));
-  const end = new Date(start.getTime() + Math.round(between(`${d}m1`, 5, 20)) * 60_000);
-  return end > new Date() ? null : { interval: interval(start, end) };
-}
-
 function hourSteps(t) {
   if (t > new Date()) return null;
   const d = localIso(t);
@@ -126,7 +119,7 @@ async function request(method, path, { query, body } = {}) {
     return { rollupDataPoints };
   }
   const [from, to] = query.filter.match(/\d{4}-\d\d-\d\d/g);
-  const make = { 'sleep': sleep, 'exercise': exercise, 'mindfulness-session': mindful }[type];
+  const make = { 'sleep': sleep, 'exercise': exercise }[type];
   const all = !make ? [] : range(from, to).filter(d => d <= today).reverse()
     .map(d => ({ dataPointName: `users/me/dataTypes/${type}/dataPoints/${d}`, [field]: make(d) })).filter(p => p[field]);
   const skip = Number(query.pageToken ?? 0);

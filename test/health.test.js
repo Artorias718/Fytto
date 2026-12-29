@@ -25,24 +25,13 @@ test('rispetta i limiti di 14 e 90 giorni e copre tutto il periodo', async () =>
   assert.equal(d.sleep.length, 90, 'la paginazione del sonno (25 per pagina) viene seguita');
 });
 
-test('mindfulness: minuti al netto delle pause, dalla versione beta', async () => {
-  const at = m => `2026-03-05T10:${String(m).padStart(2, '0')}:00Z`;
-  const session = (a, b, pauseIntervals) => ({ mindfulnessSession: { interval: { startTime: at(a), startUtcOffset: '3600s', endTime: at(b), endUtcOffset: '3600s' }, pauseIntervals } });
-  const api = spy(async (m, path) => (path.includes('mindfulness') ? { dataPoints: [
-    session(0, 10, [{ startTime: at(2), endTime: at(5) }]), session(20, 30, [{ startTime: at(28) }])] } : {}));
-  const d = await getDashboard(api, '2026-03-05', 7);
-  assert.equal(d.series.mindfulness.at(-1), 7 + 8);
-  assert.equal(d.series.mindfulness[0], 0);
-  assert.equal(d.series.steps.at(-1), null, 'un dato assente resta null, non zero');
-  assert.ok(api.calls.some(c => c.path.startsWith('v4beta/') && c.path.includes('mindfulness-session')));
-});
-
 test('il sonno usa il fuso del dispositivo e il giorno del risveglio', async () => {
   const d = await getDashboard({ request: async (m, path) => (path.includes('/sleep/') ? { dataPoints: [{ dataPointName: 'x', sleep: {
     interval: { startTime: '2026-03-04T22:30:00Z', startUtcOffset: '3600s', endTime: '2026-03-05T06:00:00Z', endUtcOffset: '3600s' }, summary: { minutesAsleep: '420' } } }] } : {}) }, '2026-03-05', 7);
   assert.equal(d.sleep[0].start, '2026-03-04T23:30:00');
   assert.equal(d.sleep[0].date, '2026-03-05');
   assert.equal(d.sleep[0].asleep, 420);
+  assert.equal(d.series.steps.at(-1), null, 'un dato assente resta null, non zero');
 });
 
 test('una metrica in errore non blocca le altre, un accesso scaduto sì', async () => {

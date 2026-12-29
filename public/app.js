@@ -1,5 +1,5 @@
 import { bars, h, hideTip, hypnogram, icon, line, ring } from './charts.js';
-import { cleanRecord, FIELDS } from './measures.js';
+import { cleanRecord, cleanWorkout, FIELDS, REPS } from './measures.js';
 
 // ---------- formati ----------
 const nf = (v, d = 0) => v.toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: 'always' });
@@ -15,14 +15,13 @@ const clock = iso => iso.slice(11, 16);
 
 // ---------- metriche ----------
 const METRICS = {
-  steps: { label: 'Passi', format: v => nf(v), color: 'var(--teal)' },
-  calories: { label: 'Calorie bruciate', format: v => `${nf(v)} kcal`, color: 'var(--teal)' },
+  steps: { label: 'Passi', format: v => nf(v), color: 'var(--blue)' },
+  calories: { label: 'Calorie bruciate', format: v => `${nf(v)} kcal`, color: 'var(--red)' },
   sleep: { label: 'Durata del sonno', format: v => dur(v * 60), color: 'var(--violet)', scale: 'ore' },
-  mindfulness: { label: 'Mindfulness', format: dur, color: 'var(--violet)', scale: 'minuti' },
 };
 const ERROR_LABELS = { exercises: 'Attività sportive', hourlySteps: 'Passi per ora', devices: 'Dispositivi' };
 
-const GOALS = { steps: ['Passi al giorno', 10000], calories: ['Calorie bruciate al giorno', 2500], sleep: ['Ore di sonno', 8], mindfulness: ['Minuti di mindfulness al giorno', 10] };
+const GOALS = { steps: ['Passi al giorno', 10000], calories: ['Calorie bruciate al giorno', 2500], sleep: ['Ore di sonno', 8] };
 const goals = Object.fromEntries(Object.entries(GOALS).map(([k, [, v]]) => [k, v]));
 try { Object.assign(goals, JSON.parse(localStorage.getItem('goals'))); } catch { /* obiettivi predefiniti */ }
 
@@ -38,10 +37,10 @@ const exerciseName = e => EXERCISES[e.type]?.[0] ?? e.name ?? e.type.toLowerCase
 const exerciseIcon = e => EXERCISES[e.type]?.[1] ?? 'exercise';
 
 // ---------- stato ----------
-const TABS = { oggi: ['Oggi', 'wb_twilight'], fitness: ['Fitness', 'directions_run'], sonno: ['Sonno', 'moon_stars'], mindfulness: ['Mindfulness', 'mindfulness'], misure: ['Misure', 'straighten'] };
+const TABS = { oggi: ['Oggi', 'wb_twilight'], fitness: ['Fitness', 'directions_run'], sonno: ['Sonno', 'moon_stars'], misure: ['Misure', 'straighten'] };
 const params = new URLSearchParams(location.search);
 const demo = params.has('demo') || Boolean(globalThis.fyttoDemo);
-const state = { tab: TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'oggi', date: localDate(), days: 7, data: null, error: null, busy: false, status: null, measures: [], measuresError: null };
+const state = { tab: TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'oggi', date: localDate(), days: 7, data: null, error: null, busy: false, status: null, measures: [], measuresError: null, workouts: [], workoutsError: null };
 const app = document.getElementById('app');
 const dialog = document.getElementById('detail');
 let requestId = 0;
@@ -134,6 +133,31 @@ async function saveMeasure(date, record) {
   await loadMeasures();
 }
 
+// ---------- trazioni e dips ----------
+const demoWorkouts = {
+  read() {
+    try { const saved = JSON.parse(localStorage.getItem('demo-workouts')); if (saved) return saved; } catch { /* archivio non disponibile */ }
+    return [12, 9, 5, 3, 1].map((ago, i) => ({ id: crypto.randomUUID(), date: shift(localDate(), -ago), time: '18:30', pullups: 24 + i * 3, dips: 30 + i * 4 }));
+  },
+  all: null,
+  save() { try { localStorage.setItem('demo-workouts', JSON.stringify(this.all)); } catch { /* valgono fino alla chiusura */ } },
+};
+async function loadWorkouts() {
+  if (demo) state.workouts = [...(demoWorkouts.all ??= demoWorkouts.read())].sort((a, b) => (`${a.date}${a.time ?? ''}` < `${b.date}${b.time ?? ''}` ? -1 : 1));
+  else state.workouts = await api('/api/workouts');
+  state.workoutsError = null;
+}
+/** Salva una sessione; con record = null la elimina. */
+async function saveWorkout(id, record) {
+  if (demo) {
+    demoWorkouts.all = demoWorkouts.all.filter(w => w.id !== id).concat(record ?? []);
+    demoWorkouts.save();
+  } else {
+    await api(`/api/workouts/${id}`, record ? { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) } : { method: 'DELETE' });
+  }
+  await loadWorkouts();
+}
+
 // ---------- componenti ----------
 const value = (str) => {
   const [, n, unit] = str.match(/^([+−-]?[\d.,]+)\s(\D+)$/) ?? [null, str, ''];
@@ -209,6 +233,65 @@ function openExercise(e) {
     zones && zones.map(([n, v, c]) => h('div', { style: 'margin-top:12px' }, `${n} · ${dur(v)}`, h('div', { class: 'meter', style: 'margin-top:4px' }, h('i', { style: `width:${v / longest * 100}%;background:${c}` })))));
 }
 
+const draft = { pullups: '', dips: '' }; // resta quando la scheda si ridisegna per i dati di Google
+let draftId = null; // lo stesso per ogni tentativo: riprovare dopo un errore di rete non crea doppioni
+let allWorkouts = false;
+
+function workoutSheet() {
+  if (state.workoutsError) return sheet('Trazioni e dips', empty(`Sessioni non disponibili: ${state.workoutsError}`));
+  const day = state.date;
+  const dates = Array.from({ length: state.days }, (_, i) => shift(day, i + 1 - state.days));
+  // I due grafici sono stretti: su 90 giorni ci stanno solo tre date.
+  const labels = state.days === 90 ? dates.map((d, i) => (i % 32 === 13 ? fmt(d, { day: 'numeric', month: 'short' }) : '')) : axisLabels(dates);
+  const inPeriod = state.workouts.filter(w => w.date >= dates[0] && w.date <= day).reverse();
+  const cards = Object.entries(REPS).map(([k, label]) => {
+    const totals = dates.map(d => sum(inPeriod.filter(w => w.date === d).map(w => w[k] ?? 0)));
+    return h('div', { class: 'card' }, h('div', { class: 't' }, label), value(nf(totals.at(-1))), h('div', { class: 'sub' }, dayName(day)),
+      h('div', { class: 'sub' }, `${nf(sum(totals))} in ${state.days} giorni`),
+      bars({ values: totals, labels, color: 'var(--teal)', label: `Andamento: ${label}`, height: 90, highlight: dates.length - 1, tips: totals.map((v, i) => [nf(v), dayName(dates[i])]) }));
+  });
+  const message = h('p', { class: 'sub', role: 'status', id: 'w-status' });
+  const say = (text, bad) => { message.textContent = text; message.className = bad ? 'chip warn' : 'sub'; };
+  const save = h('button', { class: 'btn' }, 'Aggiungi');
+  const form = h('form', { class: 'reps', novalidate: true, onsubmit: async e => {
+    e.preventDefault();
+    let record;
+    try {
+      const now = new Date();
+      const input = { date: day, time: day === localDate() ? `${pad(now.getHours())}:${pad(now.getMinutes())}` : undefined };
+      for (const [k, label] of Object.entries(REPS)) {
+        const raw = draft[k].trim();
+        if (raw && !/^\d+$/.test(raw)) throw new Error(`${label}: scrivi un numero intero.`);
+        if (raw) input[k] = Number(raw);
+      }
+      record = cleanWorkout(draftId ??= crypto.randomUUID(), input);
+    } catch (err) { return say(err.message, true); }
+    save.disabled = true;
+    try {
+      await saveWorkout(record.id, record);
+      Object.assign(draft, { pullups: '', dips: '' });
+      draftId = null;
+      if (state.tab !== 'fitness') return;
+      render();
+      document.getElementById('w-status').textContent = 'Sessione aggiunta.';
+    } catch (err) { say(err.message, true); save.disabled = false; }
+  } }, Object.entries(REPS).map(([k, label]) => h('label', { class: 'measure' }, h('span', {}, label), h('span', { class: 'unit' }, h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: '0', value: draft[k], oninput: e => { draft[k] = e.target.value; } })))),
+  save, message);
+  const row = w => {
+    const remove = h('button', { class: 'icon', 'aria-label': `Elimina la sessione: ${dayName(w.date)}`, title: 'Elimina', onclick: async () => {
+      if (remove.className === 'icon') { remove.className = 'btn soft'; remove.replaceChildren('Elimina'); return; }
+      remove.disabled = true;
+      try { await saveWorkout(w.id, null); if (state.tab === 'fitness') render(); } catch (err) { say(err.message, true); remove.disabled = false; }
+    } }, icon('close'));
+    return h('div', { class: 'row' }, h('span', { class: 'dot' }, icon('fitness_center')),
+      h('span', { class: 'mid' }, h('span', { class: 'sub' }, [dayName(w.date), w.time].filter(Boolean).join(' · ')), h('div', {}, Object.entries(REPS).filter(([k]) => w[k]).map(([k, label]) => `${nf(w[k])} ${w[k] === 1 ? { pullups: 'trazione', dips: 'dip' }[k] : label.toLowerCase()}`).join(' · '))),
+      remove);
+  };
+  return sheet('Trazioni e dips', form, h('div', { class: 'pair' }, cards),
+    inPeriod.length ? h('div', { class: 'list' }, (allWorkouts ? inPeriod : inPeriod.slice(0, 3)).map(row)) : empty('Nessuna sessione in questo periodo.'),
+    inPeriod.length > 3 && !allWorkouts && h('div', { class: 'actions' }, h('button', { class: 'btn soft', onclick: () => { allWorkouts = true; render(); } }, `Mostra tutte (${inPeriod.length})`)));
+}
+
 const exerciseRow = e => h('button', { class: 'row', onclick: () => openExercise(e) },
   h('span', { class: 'dot' }, icon(exerciseIcon(e))),
   h('span', { class: 'mid' }, h('span', { class: 'sub' }, dayName(e.start.slice(0, 10))), h('div', {}, exerciseName(e)), h('span', { class: 'sub' }, [clock(e.start), dur(e.minutes), e.km && `${nf(e.km, 1)} km`].filter(Boolean).join(' · '))),
@@ -235,8 +318,7 @@ function hero() {
     h('button', { class: 'ring', onclick: () => openMetric('steps'), 'aria-label': `Passi: ${show('steps')} di ${nf(goals.steps)}` }, ring(at('steps') / goals.steps, 'Passi', `di ${nf(goals.steps)}`), h('b', {}, show('steps'))),
     h('div', { class: 'pills' },
       pill('sleep', 'moon_stars_fill', 'night', h('b', {}, show('sleep')), h('em', {}, night ? `${clock(night.start)} – ${clock(night.end)}` : 'Sonno')),
-      pill('calories', 'local_fire_department_fill', 'cal', h('em', {}, 'Calorie bruciate'), h('b', {}, at('calories') == null ? '–' : nf(at('calories')))),
-      pill('mindfulness', 'mindfulness_fill', 'night', h('em', {}, 'Mindfulness'), h('b', {}, show('mindfulness')))));
+      pill('calories', 'local_fire_department_fill', 'cal', h('em', {}, 'Calorie bruciate'), h('b', {}, at('calories') == null ? '–' : nf(at('calories'))))));
 }
 
 function todayTab() {
@@ -244,11 +326,24 @@ function todayTab() {
   const night = d.nights.get(d.date);
   const feed = [
     ...d.exercises.filter(e => e.start.startsWith(d.date)).map(e => [e.start, 'directions_run_fill', 'Attività registrata', h('div', { class: 'list' }, exerciseRow(e))]),
-    ...d.mindfulness.filter(m => m.start.startsWith(d.date)).map(m => [m.start, 'mindfulness_fill', 'Sessione di mindfulness', h('div', { class: 'list' }, mindfulRow(m))]),
-    ...(night ? [[night.end, 'moon_stars_fill', 'Sonno monitorato', [h('div', { class: 'grid' }, sleepStats(night)), sleepCard(night)]]] : []),
-    ...state.measures.filter(m => m.date === d.date).map(m => [`${m.date}T${m.time ?? ''}`, 'monitor_weight_fill', 'Misure registrate', h('div', { class: 'list' }, h('button', { class: 'row', onclick: () => { location.hash = 'misure'; } }, h('span', { class: 'dot plain' }, icon('monitor_weight')), h('span', { class: 'mid' }, Object.keys(FIELDS).filter(k => m[k] != null).map(k => `${FIELDS[k].label} ${measure(k, m[k])}`).join(' · '))))]),
+    ...(night ? [[night.end, 'moon_stars_fill', 'Sonno monitorato', [h('div', { class: 'grid' }, sleepStats(night)), sleepCard(night)], 'wide']] : []),
   ].sort((a, b) => (a[0] < b[0] ? 1 : -1));
-  return [hero(), h('section', { class: 'feed' }, feed.length ? feed.map(([time, ic, title, body]) => h('article', {}, h('p', { class: 'time' }, icon(ic), clock(time) || dayName(d.date)), h('h2', {}, title), body)) : empty('Ancora nessun evento registrato in questa giornata.'))];
+  const last = lastMeasures(d.date);
+  return [hero(), h('section', { class: 'feed' }, feed.length ? feed.map(([time, ic, title, body, size]) => h('article', { class: size }, h('p', { class: 'time' }, icon(ic), clock(time) || dayName(d.date)), h('h2', {}, title), body)) : empty('Ancora nessun evento registrato in questa giornata.'), last)];
+}
+
+/** Riepilogo dell'ultima misura fino al giorno scelto: per ogni voce il valore più recente. */
+function lastMeasures(until) {
+  const all = state.measures.filter(m => m.date <= until);
+  if (!all.length) return null;
+  const { date } = all.at(-1);
+  const items = Object.entries(FIELDS).map(([k, f]) => {
+    const { last, diff } = latest(k, all);
+    return last && h('div', {}, h('span', {}, f.label), h('b', {}, measure(k, last.value)),
+      h('span', {}, [diff != null && change(k, diff), last.date !== date && fmt(last.date, { day: 'numeric', month: 'short' })].filter(Boolean).join(' · ')));
+  });
+  return h('article', { class: 'last' }, h('p', { class: 'time' }, icon('monitor_weight_fill'), dayName(date)), h('h2', {}, 'Ultima misura'),
+    h('button', { class: 'card', title: 'Apri Misure', onclick: () => { location.hash = 'misure'; } }, items));
 }
 
 function fitnessTab() {
@@ -258,21 +353,13 @@ function fitnessTab() {
   const list = h('div', { class: 'list' }, d.exercises.slice(0, 5).map(exerciseRow));
   const more = d.exercises.length > 5 && h('button', { class: 'btn soft', onclick: e => { list.replaceChildren(...d.exercises.map(exerciseRow)); e.currentTarget.remove(); } }, `Mostra tutte (${d.exercises.length})`);
   return [
+    workoutSheet(),
     sheet('Attività recenti',
       h('div', { class: 'week' }, last7.map(day => { const e = d.exercises.find(x => x.start.startsWith(day)); return h('div', {}, e ? h('span', { class: 'on', title: exerciseName(e) }, icon(exerciseIcon(e))) : h('span', { class: 'off' }), fmt(day, { weekday: 'narrow' })); })),
       d.exercises.length ? list : empty('Nessuna attività in questo periodo.'), more && h('div', { class: 'actions' }, more)),
     sheet('Passi e calorie', h('div', { class: 'two' }, metricCard('steps'), metricCard('calories')),
       hours.some(Boolean) && h('div', { class: 'card', style: 'margin-top:12px' }, h('div', { class: 't' }, 'Passi per ora'),
-        bars({ values: hours, labels: hours.map((_, i) => (i % 6 === 0 ? pad(i) : '')), color: 'var(--teal)', label: 'Passi per ora', height: 170, axis: true, tips: hours.map((v, i) => [v == null ? 'Nessun dato' : `${nf(v)} passi`, `${pad(i)}:00 – ${pad(i + 1)}:00`]) })))];
-}
-
-const mindfulRow = m => h('div', { class: 'row' }, h('span', { class: 'dot violet' }, icon('mindfulness')),
-  h('span', { class: 'mid' }, h('span', { class: 'sub' }, dayName(m.start.slice(0, 10))), h('div', {}, dur(m.minutes)), h('span', { class: 'sub' }, `Alle ${clock(m.start)}`)));
-
-function mindfulTab() {
-  const list = state.data.mindfulness;
-  return [sheet('Andamento', metricCard('mindfulness') ?? empty('Dati non disponibili.')),
-    sheet('Sessioni', list.length ? h('div', { class: 'list' }, list.map(mindfulRow)) : empty('Nessuna sessione in questo periodo.'))];
+        bars({ values: hours, labels: hours.map((_, i) => (i % 6 === 0 ? pad(i) : '')), color: 'var(--blue)', label: 'Passi per ora', height: 170, axis: true, tips: hours.map((v, i) => [v == null ? 'Nessun dato' : `${nf(v)} passi`, `${pad(i)}:00 – ${pad(i + 1)}:00`]) })))];
 }
 
 function sleepStats(n) {
@@ -307,6 +394,13 @@ function sleepTab() {
 }
 
 const measure = (key, v) => `${v.toLocaleString('it-IT', { maximumFractionDigits: 2 })} ${FIELDS[key].unit}`;
+const change = (key, diff) => (Math.abs(diff) < 0.005 ? 'invariato' : `${diff > 0 ? '+' : '−'}${measure(key, Math.abs(diff))}`);
+/** Valori registrati per una voce, con l'ultimo e la differenza dal precedente. */
+function latest(key, records) {
+  const points = records.filter(m => m[key] != null).map(m => ({ date: m.date, value: m[key] }));
+  const last = points.at(-1);
+  return { points, last, diff: points.length > 1 ? last.value - points.at(-2).value : null };
+}
 let editing = null; // giorno da aprire nel modulo; null = oggi
 
 function measureForm() {
@@ -374,12 +468,10 @@ function measuresTab() {
   if (state.measuresError) return [h('div', { class: 'notice' }, `Misure non disponibili: ${state.measuresError}`)];
   const all = state.measures;
   const cards = Object.entries(FIELDS).map(([k, f]) => {
-    const points = all.filter(m => m[k] != null).map(m => ({ date: m.date, value: m[k] }));
-    if (!points.length) return null;
-    const last = points.at(-1);
-    const diff = points.length > 1 ? last.value - points.at(-2).value : null;
+    const { points, last, diff } = latest(k, all);
+    if (!last) return null;
     return h('div', { class: 'card' }, h('div', { class: 't' }, f.label), value(measure(k, last.value)),
-      h('div', { class: 'sub' }, [dayName(last.date), diff != null && (Math.abs(diff) < 0.005 ? 'invariato' : `${diff > 0 ? '+' : '−'}${measure(k, Math.abs(diff))} dalla volta prima`)].filter(Boolean).join(' · ')),
+      h('div', { class: 'sub' }, [dayName(last.date), diff != null && (Math.abs(diff) < 0.005 ? 'invariato' : `${change(k, diff)} dalla volta prima`)].filter(Boolean).join(' · ')),
       line({ points, color: 'var(--link)', label: `Andamento: ${f.label}`, format: v => measure(k, v), dateLabel: d => fmt(d, { day: 'numeric', month: 'short', year: '2-digit' }) }));
   }).filter(Boolean);
   const edit = m => h('button', { class: 'icon', 'aria-label': `Modifica ${dayName(m.date)}`, onclick: () => { editing = m.date; render(); scrollTo(0, 0); document.getElementById('m-weight').focus(); } }, icon('edit_fill'));
@@ -431,7 +523,7 @@ function setup() {
 }
 
 function login() {
-  return h('div', { class: 'setup' }, h('h1', {}, 'Fytto'), h('p', { class: 'sub' }, 'Sonno, passi, calorie, attività, mindfulness e misure in un posto solo. L\'accesso è riservato al proprietario.'),
+  return h('div', { class: 'setup' }, h('h1', {}, 'Fytto'), h('p', { class: 'sub' }, 'Sonno, passi, calorie, attività e misure in un posto solo. L\'accesso è riservato al proprietario.'),
     params.get('error') && h('div', { class: 'notice', style: 'margin-top:18px' }, params.get('error')),
     h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/oauth/login' }, 'Accedi con Google'), h('a', { class: 'btn soft', href: '/?demo' }, 'Guarda la demo')));
 }
@@ -451,12 +543,12 @@ function render() {
   if (!demo && !state.status.connected && !measuring) return app.replaceChildren(setup());
   const device = state.data?.devices.find(d => d.battery != null);
   const isToday = state.date === localDate();
-  const tab = { oggi: todayTab, fitness: fitnessTab, sonno: sleepTab, mindfulness: mindfulTab }[state.tab];
-  const content = measuring ? measuresTab() : state.data ? tab() : [state.busy && empty('Carico i dati da Google Health…')];
+  const tab = { oggi: todayTab, fitness: fitnessTab, sonno: sleepTab }[state.tab];
+  const content = measuring ? measuresTab() : state.data ? tab() : [state.busy && empty('Carico i dati da Google Health…'), state.tab === 'fitness' && workoutSheet()];
   app.replaceChildren(h('div', { class: `shell${state.busy && !measuring ? ' busy' : ''}`, 'aria-busy': String(state.busy && !measuring) },
     h('nav', { 'aria-label': 'Sezioni' }, Object.entries(TABS).map(([k, [label, ic]]) => h('button', { 'aria-current': k === state.tab ? 'page' : null, onclick: () => { location.hash = k; } }, h('span', {}, icon(ic)), label))),
     h('main', {},
-      h('header', {},
+      h('div', { class: 'top' }, h('header', {},
         device ? h('span', { class: 'battery', title: `${device.name ?? ''}${device.lastSync ? ` · sincronizzato ${new Date(device.lastSync).toLocaleString('it-IT')}` : ''}` }, icon('watch'), `${device.battery}%`) : h('span'),
         h('h1', {}, state.tab === 'oggi' ? 'Fytto' : TABS[state.tab][0]),
         !measuring && h('div', { class: 'right' }, h('button', { class: 'icon', 'aria-label': 'Aggiorna', title: 'Aggiorna', disabled: state.busy, onclick: () => load(true) }, icon('refresh')))),
@@ -464,8 +556,8 @@ function render() {
         h('div', { class: 'date' }, h('button', { class: 'icon', 'aria-label': 'Giorno precedente', onclick: () => setDate(shift(state.date, -1)) }, icon('chevron_left')),
           h('label', {}, isToday ? 'Oggi' : fmt(state.date, { weekday: 'short', day: 'numeric', month: 'long' }), h('input', { type: 'date', 'aria-label': 'Scegli una data', value: state.date, max: localDate(), onclick: e => e.target.showPicker?.(), onchange: e => setDate(e.target.value) })),
           h('button', { class: 'icon', 'aria-label': 'Giorno successivo', disabled: isToday, onclick: () => setDate(shift(state.date, 1)) }, icon('chevron_right'))),
-        state.tab === 'oggi' ? h('button', { class: 'btn soft', onclick: openSettings }, icon('edit_fill'), 'Modifica') : h('div', { class: 'seg', role: 'group', 'aria-label': 'Periodo dei grafici' }, [7, 30, 90].map(n => h('button', { 'aria-pressed': String(n === state.days), onclick: () => { if (n !== state.days) { state.days = n; load(); } } }, `${n} giorni`)))),
-      notices(), content)));
+        state.tab === 'oggi' ? h('button', { class: 'btn soft', onclick: openSettings }, icon('edit_fill'), 'Modifica') : h('div', { class: 'seg', role: 'group', 'aria-label': 'Periodo dei grafici' }, [7, 30, 90].map(n => h('button', { 'aria-pressed': String(n === state.days), onclick: () => { if (n !== state.days) { state.days = n; load(); } } }, `${n} giorni`))))),
+      notices(), h('div', { class: 'content' }, content))));
 }
 
 addEventListener('hashchange', () => {
@@ -491,7 +583,9 @@ document.addEventListener('visibilitychange', () => {
 async function start() {
   try {
     state.status = demo ? { signedIn: true, connected: true } : await api('/api/status');
-    if (state.status.signedIn) await loadMeasures().catch(e => { state.measuresError = e.message; });
+    if (state.status.signedIn) {
+      await Promise.all([loadMeasures().catch(e => { state.measuresError = e.message; }), loadWorkouts().catch(e => { state.workoutsError = e.message; })]);
+    }
     render();
     if (state.status.connected) load();
   } catch (e) {

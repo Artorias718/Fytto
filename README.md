@@ -1,7 +1,7 @@
 # Fytto
 
-App web personale (PWA) con lo stile di Google Health: sonno, passi, calorie, attività sportive e mindfulness
-da Google Health in sola lettura, più peso, massa grassa, ombelico, vita e braccio inseriti a mano.
+App web personale (PWA) con lo stile di Google Health: sonno, passi, calorie e attività sportive
+da Google Health in sola lettura, più peso, massa grassa, ombelico, vita, braccio, trazioni e dips inseriti a mano.
 
 ## Metterla online
 
@@ -73,7 +73,6 @@ La demo con dati inventati è su `/?demo`.
 
 Il punteggio del sonno e gli obiettivi dell'app non sono esposti: il sonno mostra durata, fasi ed efficienza (sonno / tempo a letto),
 gli obiettivi si impostano con *Modifica* e valgono per il singolo dispositivo.
-La mindfulness usa la versione beta dell'API; i minuti sono la durata delle sessioni meno le pause.
 
 ## Struttura
 

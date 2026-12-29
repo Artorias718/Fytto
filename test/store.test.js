@@ -18,6 +18,10 @@ async function contract(make) {
   const again = await make(); // un'altra istanza vede gli stessi dati
   assert.deepEqual(await again.listMeasures(), [{ date: '2026-03-01', arm: 31.5 }, { date: '2026-03-02', bodyFat: 15 }]);
   assert.equal(await again.get('x'), 'testo');
+  assert.deepEqual(await s.listWorkouts(), []);
+  for (const w of [{ id: 'a', date: '2026-03-02', time: '18:00', dips: 5 }, { id: 'b', date: '2026-03-02', time: '08:00', pullups: 8 }, { id: 'c', date: '2026-03-01', dips: 1 }, { id: 'a', date: '2026-03-02', time: '18:00', dips: 6 }]) await s.putWorkout(w);
+  await s.removeWorkout('c');
+  assert.deepEqual((await again.listWorkouts()).map(w => [w.id, w.dips]), [['b', undefined], ['a', 6]], 'più sessioni al giorno, in ordine');
   await again.remove('x');
   assert.equal(await s.get('x'), null);
 }

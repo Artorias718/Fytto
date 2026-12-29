@@ -161,7 +161,7 @@ export function ring(fraction, top, bottom) {
   return s('svg', { viewBox: '0 0 200 200', 'aria-hidden': 'true' },
     s('defs', {}, s('path', { id: 'arc-top', d: 'M50 100a50 50 0 0 1 100 0' }), s('path', { id: 'arc-bottom', d: 'M39 100a61 61 0 0 0 122 0' })),
     s('circle', { cx: 100, cy: 100, r, fill: 'none', stroke: 'var(--track)', 'stroke-width': 32 }),
-    f > 0 && s('circle', { cx: 100, cy: 100, r, fill: 'none', stroke: 'var(--teal)', 'stroke-width': 32, 'stroke-linecap': f < 1 ? 'round' : 'butt', 'stroke-dasharray': `${c * f} ${c}`, transform: 'rotate(90 100 100)' }),
+    f > 0 && s('circle', { cx: 100, cy: 100, r, fill: 'none', stroke: 'var(--blue)', 'stroke-width': 32, 'stroke-linecap': f < 1 ? 'round' : 'butt', 'stroke-dasharray': `${c * f} ${c}`, transform: 'rotate(90 100 100)' }),
     s('text', { class: 'arc' }, s('textPath', { href: '#arc-top', startOffset: '50%', 'text-anchor': 'middle' }, top)),
     s('text', { class: 'arc on' }, s('textPath', { href: '#arc-bottom', startOffset: '50%', 'text-anchor': 'middle' }, bottom)));
 }

@@ -13,10 +13,9 @@ const minutes = d => (d == null ? null : seconds(d) / 60);
 const wall = (time, offset) => new Date(Date.parse(time) + (seconds(offset) ?? 0) * 1000).toISOString().slice(0, 19);
 
 const LIMIT_14 = new Set(['total-calories']);
-const BETA = new Set(['mindfulness-session']);
 const camel = type => type.replace(/-(\w)/g, (_, c) => c.toUpperCase());
 const snake = type => type.replaceAll('-', '_');
-const pointsPath = type => `${BETA.has(type) ? 'v4beta' : 'v4'}/users/me/dataTypes/${type}/dataPoints`;
+const pointsPath = type => `v4/users/me/dataTypes/${type}/dataPoints`;
 
 /** Aggregati giornalieri: Map "YYYY-MM-DD" -> valore. `end` è escluso. */
 async function dailyRollup(api, type, start, end, pick) {
@@ -129,14 +128,6 @@ function exerciseSession(e) {
   };
 }
 
-function mindfulSession(m) {
-  const { startTime, startUtcOffset, endTime } = m.interval;
-  const end = Date.parse(endTime);
-  // Una pausa senza fine significa che la sessione è terminata mentre era in pausa.
-  const paused = (m.pauseIntervals ?? []).reduce((a, p) => a + (p.endTime ? Date.parse(p.endTime) : end) - Date.parse(p.startTime), 0);
-  return { id: m.id, start: wall(startTime, startUtcOffset), minutes: Math.max(0, end - Date.parse(startTime) - paused) / 60_000 };
-}
-
 const ROLLUPS = {
   steps: ['steps', v => num(v.countSum)],
   calories: ['total-calories', v => num(v.kcalSum)],
@@ -146,7 +137,7 @@ export async function getDashboard(api, date, days, timeZone) {
   const end = addDays(date, 1);
   const start = addDays(end, -days);
   const dates = Array.from({ length: days }, (_, i) => addDays(start, i));
-  const out = { date, days, dates, series: {}, sleep: [], exercises: [], mindfulness: [], hourlySteps: [], devices: [], errors: {} };
+  const out = { date, days, dates, series: {}, sleep: [], exercises: [], hourlySteps: [], devices: [], errors: {} };
 
   const jobs = [];
   const add = (key, promise, use) => jobs.push(promise.then(use, e => {
@@ -161,10 +152,6 @@ export async function getDashboard(api, date, days, timeZone) {
   });
   add('exercises', reconcile(api, 'exercise', 'interval.civil_start_time', start, end, 25), rows => {
     out.exercises = rows.map(exerciseSession).sort((a, b) => (a.start < b.start ? 1 : -1));
-  });
-  add('mindfulness', reconcile(api, 'mindfulness-session', 'interval.civil_start_time', start, end, 1000), rows => {
-    out.mindfulness = rows.map(mindfulSession).sort((a, b) => (a.start < b.start ? 1 : -1));
-    out.series.mindfulness = dates.map(d => out.mindfulness.filter(m => m.start.startsWith(d)).reduce((a, m) => a + m.minutes, 0));
   });
   add('hourlySteps', hourlySteps(api, date, timeZone), r => { out.hourlySteps = r; });
   add('devices', api.request('GET', 'v4/users/me/pairedDevices'), r => {

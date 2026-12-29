@@ -11,8 +11,10 @@ const config = { local: false, origin: ORIGIN, clientId: 'id', clientSecret: 'cs
 function memoryStore() {
   const kv = new Map();
   const days = new Map();
+  const workouts = new Map();
   return { kv, get: async k => kv.get(k) ?? null, set: async (k, v) => { kv.set(k, v); }, remove: async k => { kv.delete(k); },
-    listMeasures: async () => [...days.values()], putMeasure: async r => { days.set(r.date, r); }, removeMeasure: async d => { days.delete(d); } };
+    listMeasures: async () => [...days.values()], putMeasure: async r => { days.set(r.date, r); }, removeMeasure: async d => { days.delete(d); },
+    listWorkouts: async () => [...workouts.values()], putWorkout: async r => { workouts.set(r.id, r); }, removeWorkout: async id => { workouts.delete(id); } };
 }
 function client(handle, base = ORIGIN) {
   const jar = new Map();
@@ -42,7 +44,7 @@ async function signIn(c, path = '/oauth/login') {
 
 test('senza login non si legge né si scrive nulla', async () => {
   const c = client(createHandler({ config, store: memoryStore() }));
-  for (const [path, method] of [['/api/dashboard?date=2026-01-01&days=7&tz=Europe/Rome', 'GET'], ['/api/measures', 'GET'], ['/api/measures/2026-01-01', 'PUT'], ['/api/measures/2026-01-01', 'DELETE'], ['/api/disconnect', 'POST'], ['/api/index?route=/api/measures', 'GET']]) {
+  for (const [path, method] of [['/api/dashboard?date=2026-01-01&days=7&tz=Europe/Rome', 'GET'], ['/api/measures', 'GET'], ['/api/measures/2026-01-01', 'PUT'], ['/api/measures/2026-01-01', 'DELETE'], ['/api/workouts', 'GET'], ['/api/workouts/0f8fad5b-d9cb-469f-a165-70867728950e', 'PUT'], ['/api/workouts/0f8fad5b-d9cb-469f-a165-70867728950e', 'DELETE'], ['/api/disconnect', 'POST'], ['/api/index?route=/api/measures', 'GET']]) {
     const res = await c.go(path, { method, body: method === 'PUT' ? '{"weight":70}' : undefined });
     assert.equal(res.status, 401, path);
     assert.equal((await res.json()).reason, 'LOGIN');
@@ -71,6 +73,14 @@ test('il proprietario entra, collega Google e gestisce le misure', async t => {
   assert.equal((await put('x'.repeat(20000))).status, 413);
   assert.equal((await put('{"weight":1}', { origin: 'https://evil.example' })).status, 403);
   assert.equal((await put('{"weight":1}', { origin: null })).status, 403);
+  const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const rep = (body, to = id) => c.go(`/api/workouts/${to}`, { method: 'PUT', body: JSON.stringify(body) });
+  assert.equal((await rep({ date: '2026-01-01', time: '18:30', pullups: 12, dips: 0, altro: 1 })).status, 200);
+  assert.deepEqual(await (await c.go('/api/workouts')).json(), [{ id, date: '2026-01-01', pullups: 12, time: '18:30' }]);
+  for (const bad of [{ date: '2026-01-01' }, { date: '2026-02-31', dips: 5 }, { date: '2026-01-01', dips: 2.5 }, { date: '2026-01-01', dips: -1 }, { date: '2026-01-01', dips: '5' }, null]) assert.equal((await rep(bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await rep({ date: '2026-01-01', dips: 5 }, 'abc')).status, 400);
+  assert.equal((await c.go(`/api/workouts/${id}`, { method: 'DELETE' })).status, 200);
+  assert.deepEqual(await (await c.go('/api/workouts')).json(), []);
   assert.equal((await c.go('/api/dashboard?date=2026-01-01&days=7&tz=Marte/Base')).status, 400);
   assert.equal((await c.go('/api/dashboard?date=2026-01-01&days=7&tz=Europe/Rome')).status, 200);
 
