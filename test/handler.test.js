@@ -91,6 +91,9 @@ test('il proprietario entra, collega Google e gestisce le misure', async t => {
   assert.equal((await send('foods', { ...rice, altro: 1 })).status, 200);
   assert.deepEqual(await (await c.go('/api/foods')).json(), [{ id, name: 'Riso basmati', kcal: 350, protein: 7, fat: 0.6 }]);
   for (const bad of [null, { ...rice, name: ' ' }, { ...rice, name: 'x'.repeat(61) }, { ...rice, kcal: undefined }, { ...rice, kcal: '350' }, { ...rice, fat: -1 }, { ...rice, protein: 60, fat: 60 }, { ...rice, kcal: 20, protein: 30 }, { ...rice, name: 'kJ', kcal: 900, protein: 7, fat: 1 }]) assert.equal((await send('foods', bad)).status, 400, JSON.stringify(bad));
+  for (const bad of [{ ...rice, carbs: '78' }, { ...rice, carbs: -1 }, { ...rice, carbs: 95 }]) assert.equal((await send('foods', bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await send('foods', { ...rice, carbs: 78 })).status, 200);
+  assert.equal((await (await c.go('/api/foods')).json())[0].carbs, 78);
   const entry = { ...rice, date: '2026-01-01', meal: 'lunch', grams: 80 };
   assert.equal((await send('meals', entry)).status, 200);
   for (const bad of [{ ...entry, meal: 'toString' }, { ...entry, grams: 0 }, { ...entry, grams: '80' }, { ...entry, date: '2026-02-31' }]) assert.equal((await send('meals', bad)).status, 400, JSON.stringify(bad));

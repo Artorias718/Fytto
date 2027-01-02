@@ -168,8 +168,8 @@ const demoFood = {
     if (this.all) return this.all;
     try { this.all = JSON.parse(localStorage.getItem('demo-food')); } catch { /* archivio non disponibile */ }
     if (this.all) return this.all;
-    const foods = [['Avena', 370, 13, 7], ['Banana', 89, 1.1, 0.3], ['Olio d\'oliva', 884, 0, 100], ['Petto di pollo', 110, 23, 1.5], ['Riso', 350, 7, 0.6], ['Salmone', 208, 20, 13], ['Patate', 77, 2, 0.1], ['Yogurt greco', 57, 10.3, 0.4]]
-      .map(([name, kcal, protein, fat]) => ({ id: crypto.randomUUID(), name, kcal, protein, fat }));
+    const foods = [['Avena', 370, 13, 7, 59], ['Banana', 89, 1.1, 0.3, 20], ['Olio d\'oliva', 884, 0, 100, 0], ['Petto di pollo', 110, 23, 1.5, 0], ['Riso', 350, 7, 0.6, 79], ['Salmone', 208, 20, 13, 0], ['Patate', 77, 2, 0.1, 17], ['Yogurt greco', 57, 10.3, 0.4, 3.6]]
+      .map(([name, kcal, protein, fat, carbs]) => ({ id: crypto.randomUUID(), name, kcal, protein, carbs, fat }));
     const meals = [0, 1, 2].flatMap(ago => [['breakfast', 'Yogurt greco', 200], ['breakfast', 'Avena', 60], ['breakfast', 'Banana', 120], ['lunch', 'Riso', 100 + ago * 20], ['lunch', 'Petto di pollo', 200], ['lunch', 'Olio d\'oliva', 10], ...(ago ? [['dinner', 'Salmone', 180], ['dinner', 'Patate', 300]] : [])]
       .map(([meal, name, grams]) => ({ ...foods.find(f => f.name === name), id: crypto.randomUUID(), date: shift(localDate(), -ago), meal, grams })));
     return (this.all = { foods, meals });
@@ -351,7 +351,7 @@ function workoutSheet() {
 const MACROS = { protein: ['Proteine', 'var(--protein)'], carbs: ['Carboidrati', 'var(--carbs)'], fat: ['Grassi', 'var(--fat)'] };
 // Le bozze restano quando la scheda si ridisegna; l'id non cambia fra un tentativo e l'altro, così riprovare non crea doppioni.
 const mealDrafts = Object.fromEntries(Object.keys(MEALS).map(k => [k, { food: '', grams: '', id: null }]));
-const emptyFood = { name: '', kcal: '', protein: '', fat: '', id: null, editing: false };
+const emptyFood = { name: '', kcal: '', protein: '', carbs: '', fat: '', id: null, editing: false };
 const foodDraft = { ...emptyFood };
 const sameName = (a, b) => a.trim().replace(/\s+/g, ' ').toLocaleLowerCase('it') === b.toLocaleLowerCase('it');
 const short = v => v.toLocaleString('it-IT', { maximumFractionDigits: 1 });
@@ -361,7 +361,7 @@ function parseNumber(raw, label) {
   return Number(text);
 }
 const textInput = (draft, key, attrs) => h('input', { type: 'text', autocomplete: 'off', value: draft[key], oninput: e => { draft[key] = e.target.value; }, ...attrs });
-const numberField = (label, unit, draft, key) => h('label', { class: 'measure' }, h('span', {}, label), h('span', { class: 'unit' }, textInput(draft, key, { inputmode: 'decimal', placeholder: '0' }), unit));
+const numberField = (label, unit, draft, key) => h('label', { class: 'measure' }, h('span', {}, label), h('span', { class: 'unit' }, textInput(draft, key, { inputmode: 'decimal', placeholder: NUTRIENTS[key]?.optional ? '–' : '0' }), unit));
 
 /** Modulo con messaggio di stato: build() prepara il salvataggio (o lancia un errore), job() lo esegue. */
 function draftForm(id, cls, button, build, kids, extra) {
@@ -393,7 +393,7 @@ function foodSummary(items) {
   return h('section', { class: 'intake' }, h('h2', {}, state.date === localDate() ? 'Totale di oggi' : 'Totale del giorno'),
     h('div', { class: 'split' }, h('div', { class: 'donut' }, donut(parts, 'Ripartizione delle calorie fra i macronutrienti'), h('div', {}, h('b', {}, nf(t.kcal)), h('span', {}, 'kcal'))),
       h('div', { class: 'macros' }, parts.map(p => h('div', { class: 'card' }, h('span', { class: 'key' }, h('i', { style: `background:${p.color}` }), p.label), value(pct ? `${pct[p.k]} %` : '–'), h('div', { class: 'sub' }, `${short(t[p.k])} g`))),
-        h('p', { class: 'sub' }, 'Percentuali sulle calorie. I carboidrati sono stimati dalle calorie che non vengono da proteine e grassi.'))));
+        h('p', { class: 'sub' }, `Percentuali sulle calorie.${items.some(e => e.carbs == null) ? ' Per gli alimenti senza carboidrati indicati, il valore è stimato dalle calorie.' : ''}`))));
 }
 
 function mealSheet(meal, items) {
@@ -425,7 +425,7 @@ function foodSheet() {
   const { form, say } = draftForm('food-status', 'food', d.editing ? 'Salva' : 'Aggiungi', () => {
     const input = { name: d.name };
     if (!d.name.trim()) throw new Error('Scrivi il nome dell\'alimento.');
-    for (const [k, f] of Object.entries(NUTRIENTS)) input[k] = parseNumber(d[k], f.label);
+    for (const [k, f] of Object.entries(NUTRIENTS)) if (!f.optional || d[k].trim()) input[k] = parseNumber(d[k], f.label);
     const record = cleanFood(d.id ??= crypto.randomUUID(), input);
     if (state.foods.some(f => f.id !== record.id && sameName(record.name, f.name))) throw new Error(`"${record.name}" c'è già: modificalo dall'elenco.`);
     return async () => {
@@ -438,17 +438,17 @@ function foodSheet() {
   d.editing && h('button', { class: 'btn soft', type: 'button', onclick: () => { reset(); render(); } }, 'Annulla'));
   const edit = f => h('button', { class: 'icon', 'aria-label': `Modifica ${f.name}`, title: 'Modifica', onclick: () => {
     Object.assign(d, { id: f.id, name: f.name, editing: true });
-    for (const k of Object.keys(NUTRIENTS)) d[k] = String(f[k]).replace('.', ',');
+    for (const k of Object.keys(NUTRIENTS)) d[k] = String(f[k] ?? '').replace('.', ',');
     render();
     const first = document.querySelector('.food input');
     first.focus({ preventScroll: true });
     first.scrollIntoView({ block: 'center' });
   } }, icon('edit_fill'));
   return h('section', {}, h('h2', {}, d.editing ? 'Modifica alimento' : 'Nuovo alimento'),
-    h('p', { class: 'sub hint' }, d.editing ? 'Valori per 100 g. I pasti già registrati non cambiano.' : 'Valori per 100 g, come sull\'etichetta.'), form,
+    h('p', { class: 'sub hint' }, `Valori per 100 g. ${d.editing ? 'I pasti già registrati non cambiano.' : 'Se non conosci i carboidrati lascia vuoto: verranno stimati.'}`), form,
     h('datalist', { id: 'foods' }, state.foods.map(f => h('option', { value: f.name }))),
     state.foods.length ? [h('h3', { class: 'hint' }, `I tuoi alimenti (${state.foods.length})`), h('div', { class: 'foods' }, state.foods.map(f => h('div', { class: 'row' },
-      h('span', { class: 'mid' }, h('div', {}, f.name), h('span', { class: 'sub' }, `${short(f.kcal)} kcal · proteine ${short(f.protein)} g · grassi ${short(f.fat)} g`)),
+      h('span', { class: 'mid' }, h('div', {}, f.name), h('span', { class: 'sub' }, `${short(f.kcal)} kcal · proteine ${short(f.protein)} g${f.carbs == null ? '' : ` · carboidrati ${short(f.carbs)} g`} · grassi ${short(f.fat)} g`)),
       edit(f), removeButton(`Elimina ${f.name}`, async () => { await saveFood('foods', f.id, null); if (d.id === f.id) reset(); }, say))))]
       : empty('Il tuo elenco è vuoto: aggiungi il primo alimento, poi potrai usarlo nei pasti.'));
 }

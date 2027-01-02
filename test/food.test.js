@@ -9,4 +9,5 @@ test('totali e percentuali dei macronutrienti', () => {
   assert.deepEqual(shares(t), { protein: 7, carbs: 79, fat: 14 });
   assert.deepEqual(shares({ protein: 9, carbs: 9, fat: 4 }), { protein: 34, carbs: 33, fat: 33 }, 'la somma fa 100');
   assert.equal(shares(totals([])), null);
+  assert.equal(totals([{ grams: 50, kcal: 200, protein: 5, fat: 2, carbs: 30 }]).carbs, 15, 'se indicati, i carboidrati non si stimano');
 });

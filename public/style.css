@@ -203,7 +203,7 @@ form.reps:has(.measure) { display: grid; grid-template-columns: 1fr 1fr auto; ga
 .split-title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .split-title span { font-size: 15px; color: var(--ink-2); }
 form.meal:has(.measure) { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-bottom: 14px; }
-form.food:has(.measure) { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) auto auto; gap: 12px; align-items: end; }
+form.food:has(.measure) { grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)) auto auto; gap: 12px; align-items: end; }
 :is(.meal, .food) .btn { height: 50px; }
 :is(.meal, .food) [role=status] { grid-column: 1 / -1; margin: 0; }
 :is(.meal, .food) [role=status]:empty { display: none; }
@@ -233,11 +233,11 @@ td .icon { margin: -10px 0; }
   .split { grid-template-columns: 1fr; gap: 18px; } .donut { width: min(64%, 240px); margin: 0 auto; }
   .macros { gap: 8px; } .macros .card { padding: 12px 10px; } .macros .key { font-size: 13px; gap: 6px; }
   .meals { grid-template-columns: 1fr; }
-  form.food:has(.measure) { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .food .measure:first-child { grid-column: 1 / -1; }
-  .food .measure:not(:first-child) .unit { padding-right: 10px; gap: 4px; font-size: 13px; } .food .measure:not(:first-child) input { padding-left: 12px; }
+  form.food:has(.measure) { grid-template-columns: 1fr 1fr; gap: 10px; }
 }
+@media (max-width: 999px) { .food .measure:first-child { grid-column: 1 / -1; } }
 @media (min-width: 761px) and (max-width: 999px) {
+  form.food:has(.measure) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   form.meal:has(.measure) { grid-template-columns: minmax(0, 1fr); }
   .macros .card { padding: 13px 10px; }
 }
