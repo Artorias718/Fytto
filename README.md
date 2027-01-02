@@ -1,7 +1,7 @@
 # Fytto
 
 App web personale (PWA) con lo stile di Google Health: sonno, passi, calorie e attività sportive
-da Google Health in sola lettura, più peso, massa grassa, ombelico, vita, braccio, trazioni e dips inseriti a mano.
+da Google Health in sola lettura, più peso, massa grassa, ombelico, vita, braccio, trazioni, dips e pasti inseriti a mano.
 
 ## Metterla online
 

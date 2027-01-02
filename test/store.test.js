@@ -22,6 +22,12 @@ async function contract(make) {
   for (const w of [{ id: 'a', date: '2026-03-02', time: '18:00', dips: 5 }, { id: 'b', date: '2026-03-02', time: '08:00', pullups: 8 }, { id: 'c', date: '2026-03-01', dips: 1 }, { id: 'a', date: '2026-03-02', time: '18:00', dips: 6 }]) await s.putWorkout(w);
   await s.removeWorkout('c');
   assert.deepEqual((await again.listWorkouts()).map(w => [w.id, w.dips]), [['b', undefined], ['a', 6]], 'più sessioni al giorno, in ordine');
+  for (const f of [{ id: '1', name: 'Riso', kcal: 1 }, { id: '2', name: 'avena', kcal: 2 }, { id: '3', name: 'Zucca', kcal: 3 }, { id: '1', name: 'Riso', kcal: 9 }]) await s.putFood(f);
+  await s.removeFood('3');
+  assert.deepEqual((await again.listFoods()).map(f => [f.name, f.kcal]), [['avena', 2], ['Riso', 9]]);
+  for (const m of [{ id: 'z', date: '2026-03-02', grams: 1 }, { id: 'a', date: '2026-03-02', grams: 2 }, { id: 'b', date: '2026-03-03', grams: 3 }, { id: 'c', date: '2026-03-02', grams: 4 }, { id: 'z', date: '2026-03-02', grams: 5 }]) await s.putMeal(m);
+  await s.removeMeal('c');
+  assert.deepEqual((await again.listMeals('2026-03-02')).map(m => [m.id, m.grams]), [['z', 5], ['a', 2]], 'solo il giorno chiesto, in ordine di inserimento');
   await again.remove('x');
   assert.equal(await s.get('x'), null);
 }

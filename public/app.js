@@ -1,4 +1,5 @@
-import { bars, h, hideTip, hypnogram, icon, line, ring } from './charts.js';
+import { bars, donut, h, hideTip, hypnogram, icon, line, ring } from './charts.js';
+import { cleanEntry, cleanFood, MEALS, NUTRIENTS, shares, totals } from './food.js';
 import { cleanRecord, cleanWorkout, FIELDS, REPS } from './measures.js';
 
 // ---------- formati ----------
@@ -21,7 +22,7 @@ const METRICS = {
 };
 const ERROR_LABELS = { exercises: 'Attività sportive', hourlySteps: 'Passi per ora', devices: 'Dispositivi' };
 
-const GOALS = { steps: ['Passi al giorno', 10000], calories: ['Calorie bruciate al giorno', 2500], sleep: ['Ore di sonno', 8] };
+const GOALS = { steps: ['Passi al giorno', 10000], calories: ['Calorie bruciate al giorno', 2500], intake: ['Calorie ingerite al giorno', 2000], sleep: ['Ore di sonno', 8] };
 const goals = Object.fromEntries(Object.entries(GOALS).map(([k, [, v]]) => [k, v]));
 try { Object.assign(goals, JSON.parse(localStorage.getItem('goals'))); } catch { /* obiettivi predefiniti */ }
 
@@ -37,10 +38,12 @@ const exerciseName = e => EXERCISES[e.type]?.[0] ?? e.name ?? e.type.toLowerCase
 const exerciseIcon = e => EXERCISES[e.type]?.[1] ?? 'exercise';
 
 // ---------- stato ----------
-const TABS = { oggi: ['Oggi', 'wb_twilight'], fitness: ['Fitness', 'directions_run'], sonno: ['Sonno', 'moon_stars'], misure: ['Misure', 'straighten'] };
+const TABS = { oggi: ['Oggi', 'wb_twilight'], fitness: ['Fitness', 'directions_run'], sonno: ['Sonno', 'moon_stars'], alimentazione: ['Alimentazione', 'restaurant'], misure: ['Misure', 'straighten'] };
+// Schede con dati inseriti a mano: funzionano senza Google e non vanno ridisegnate mentre si scrive.
+const MANUAL = ['alimentazione', 'misure'];
 const params = new URLSearchParams(location.search);
 const demo = params.has('demo') || Boolean(globalThis.fyttoDemo);
-const state = { tab: TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'oggi', date: localDate(), days: 7, data: null, error: null, busy: false, status: null, measures: [], measuresError: null, workouts: [], workoutsError: null };
+const state = { tab: TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'oggi', date: localDate(), days: 7, data: null, error: null, busy: false, status: null, measures: [], measuresError: null, workouts: [], workoutsError: null, foods: null, meals: null };
 const app = document.getElementById('app');
 const dialog = document.getElementById('detail');
 let requestId = 0;
@@ -77,7 +80,7 @@ async function load(refresh) {
   const id = ++requestId;
   state.busy = true;
   state.loadedAt = Date.now();
-  if (state.tab !== 'misure') render(); // ridisegnare Misure farebbe perdere ciò che si sta scrivendo
+  if (!MANUAL.includes(state.tab)) render(); // ridisegnare farebbe perdere ciò che si sta scrivendo
   try {
     const data = await fetchDashboard(refresh);
     if (id !== requestId) return; // nel frattempo è stata chiesta un'altra data
@@ -97,7 +100,7 @@ async function load(refresh) {
     Object.assign(state, { error: e, data: null });
   }
   state.busy = false;
-  if (state.tab !== 'misure') render();
+  if (!MANUAL.includes(state.tab)) render();
 }
 
 // ---------- misure manuali ----------
@@ -158,6 +161,52 @@ async function saveWorkout(id, record) {
   await loadWorkouts();
 }
 
+// ---------- alimenti e pasti ----------
+const demoFood = {
+  all: null,
+  get() {
+    if (this.all) return this.all;
+    try { this.all = JSON.parse(localStorage.getItem('demo-food')); } catch { /* archivio non disponibile */ }
+    if (this.all) return this.all;
+    const foods = [['Avena', 370, 13, 7], ['Banana', 89, 1.1, 0.3], ['Olio d\'oliva', 884, 0, 100], ['Petto di pollo', 110, 23, 1.5], ['Riso', 350, 7, 0.6], ['Salmone', 208, 20, 13], ['Patate', 77, 2, 0.1], ['Yogurt greco', 57, 10.3, 0.4]]
+      .map(([name, kcal, protein, fat]) => ({ id: crypto.randomUUID(), name, kcal, protein, fat }));
+    const meals = [0, 1, 2].flatMap(ago => [['breakfast', 'Yogurt greco', 200], ['breakfast', 'Avena', 60], ['breakfast', 'Banana', 120], ['lunch', 'Riso', 100 + ago * 20], ['lunch', 'Petto di pollo', 200], ['lunch', 'Olio d\'oliva', 10], ...(ago ? [['dinner', 'Salmone', 180], ['dinner', 'Patate', 300]] : [])]
+      .map(([meal, name, grams]) => ({ ...foods.find(f => f.name === name), id: crypto.randomUUID(), date: shift(localDate(), -ago), meal, grams })));
+    return (this.all = { foods, meals });
+  },
+  put(kind, id, record) {
+    const list = this.get()[kind];
+    const i = list.findIndex(x => x.id === id);
+    if (record) list.splice(i < 0 ? list.length : i, 1, record);
+    else if (i >= 0) list.splice(i, 1);
+    try { localStorage.setItem('demo-food', JSON.stringify(this.all)); } catch { /* valgono fino alla chiusura */ }
+  },
+};
+async function loadFoods() {
+  state.foods = demo ? [...demoFood.get().foods].sort((a, b) => a.name.localeCompare(b.name, 'it')) : await api('/api/foods');
+}
+async function loadMeals() {
+  const { date } = state;
+  const items = demo ? demoFood.get().meals.filter(m => m.date === date) : await api(`/api/meals?${new URLSearchParams({ date })}`);
+  if (date === state.date) state.meals = { date, items }; // nel frattempo può essere stato scelto un altro giorno
+}
+/** Salva un alimento ('foods') o una voce di un pasto ('meals'); con record = null elimina. */
+async function saveFood(kind, id, record) {
+  if (demo) demoFood.put(kind, id, record);
+  else await api(`/api/${kind}/${id}`, record ? { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) } : { method: 'DELETE' });
+  await (kind === 'foods' ? loadFoods() : loadMeals());
+}
+/** Carica alimenti e pasti del giorno scelto, poi ridisegna le schede che li mostrano. */
+async function syncFood(refresh) {
+  const { date } = state;
+  state.foodError = null;
+  try { await Promise.all([(refresh || !state.foods) && loadFoods(), (refresh || state.meals?.date !== date) && loadMeals()]); } catch (e) {
+    if (date !== state.date) return;
+    state.foodError = e.message;
+  }
+  if (date === state.date && ['oggi', 'alimentazione'].includes(state.tab)) render();
+}
+
 // ---------- componenti ----------
 const value = (str) => {
   const [, n, unit] = str.match(/^([+−-]?[\d.,]+)\s(\D+)$/) ?? [null, str, ''];
@@ -166,6 +215,17 @@ const value = (str) => {
 const chip = (label, kind = '') => h('span', { class: `chip ${kind}` }, label);
 const empty = msg => h('p', { class: 'empty' }, msg);
 const sheet = (title, ...kids) => h('section', {}, title && h('h2', {}, title), kids);
+
+/** Elimina in due tocchi: il primo chiede conferma. */
+function removeButton(label, job, say) {
+  const { tab } = state;
+  const button = h('button', { class: 'icon', 'aria-label': label, title: 'Elimina', onclick: async () => {
+    if (button.className === 'icon') { button.className = 'btn soft'; button.replaceChildren('Elimina'); return; }
+    button.disabled = true;
+    try { await job(); if (state.tab === tab) render(); } catch (err) { say(err.message, true); button.disabled = false; }
+  } }, icon('close'));
+  return button;
+}
 
 function axisLabels(dates) {
   if (dates.length === 7) return dates.map(d => fmt(d, { weekday: 'narrow' }));
@@ -278,18 +338,126 @@ function workoutSheet() {
   } }, Object.entries(REPS).map(([k, label]) => h('label', { class: 'measure' }, h('span', {}, label), h('span', { class: 'unit' }, h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: '0', value: draft[k], oninput: e => { draft[k] = e.target.value; } })))),
   save, message);
   const row = w => {
-    const remove = h('button', { class: 'icon', 'aria-label': `Elimina la sessione: ${dayName(w.date)}`, title: 'Elimina', onclick: async () => {
-      if (remove.className === 'icon') { remove.className = 'btn soft'; remove.replaceChildren('Elimina'); return; }
-      remove.disabled = true;
-      try { await saveWorkout(w.id, null); if (state.tab === 'fitness') render(); } catch (err) { say(err.message, true); remove.disabled = false; }
-    } }, icon('close'));
     return h('div', { class: 'row' }, h('span', { class: 'dot' }, icon('fitness_center')),
       h('span', { class: 'mid' }, h('span', { class: 'sub' }, [dayName(w.date), w.time].filter(Boolean).join(' · ')), h('div', {}, Object.entries(REPS).filter(([k]) => w[k]).map(([k, label]) => `${nf(w[k])} ${w[k] === 1 ? { pullups: 'trazione', dips: 'dip' }[k] : label.toLowerCase()}`).join(' · '))),
-      remove);
+      removeButton(`Elimina la sessione: ${dayName(w.date)}`, () => saveWorkout(w.id, null), say));
   };
   return sheet('Trazioni e dips', form, h('div', { class: 'pair' }, cards),
     inPeriod.length ? h('div', { class: 'list' }, (allWorkouts ? inPeriod : inPeriod.slice(0, 3)).map(row)) : empty('Nessuna sessione in questo periodo.'),
     inPeriod.length > 3 && !allWorkouts && h('div', { class: 'actions' }, h('button', { class: 'btn soft', onclick: () => { allWorkouts = true; render(); } }, `Mostra tutte (${inPeriod.length})`)));
+}
+
+// ---------- alimentazione ----------
+const MACROS = { protein: ['Proteine', 'var(--protein)'], carbs: ['Carboidrati', 'var(--carbs)'], fat: ['Grassi', 'var(--fat)'] };
+// Le bozze restano quando la scheda si ridisegna; l'id non cambia fra un tentativo e l'altro, così riprovare non crea doppioni.
+const mealDrafts = Object.fromEntries(Object.keys(MEALS).map(k => [k, { food: '', grams: '', id: null }]));
+const emptyFood = { name: '', kcal: '', protein: '', fat: '', id: null, editing: false };
+const foodDraft = { ...emptyFood };
+const sameName = (a, b) => a.trim().replace(/\s+/g, ' ').toLocaleLowerCase('it') === b.toLocaleLowerCase('it');
+const short = v => v.toLocaleString('it-IT', { maximumFractionDigits: 1 });
+function parseNumber(raw, label) {
+  const text = raw.trim().replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(text)) throw new Error(`${label}: scrivi un numero, per esempio 72,5.`);
+  return Number(text);
+}
+const textInput = (draft, key, attrs) => h('input', { type: 'text', autocomplete: 'off', value: draft[key], oninput: e => { draft[key] = e.target.value; }, ...attrs });
+const numberField = (label, unit, draft, key) => h('label', { class: 'measure' }, h('span', {}, label), h('span', { class: 'unit' }, textInput(draft, key, { inputmode: 'decimal', placeholder: '0' }), unit));
+
+/** Modulo con messaggio di stato: build() prepara il salvataggio (o lancia un errore), job() lo esegue. */
+function draftForm(id, cls, button, build, kids, extra) {
+  const message = h('p', { class: 'sub', role: 'status', id });
+  const say = (text, bad) => { message.textContent = text; message.className = bad ? 'chip warn' : 'sub'; };
+  const save = h('button', { class: 'btn' }, button);
+  const form = h('form', { class: cls, novalidate: true, onsubmit: async e => {
+    e.preventDefault();
+    if (save.disabled) return;
+    let job;
+    try { job = build(); } catch (err) { return say(err.message, true); }
+    save.disabled = true;
+    try {
+      const done = await job();
+      if (state.tab !== 'alimentazione') return;
+      render();
+      document.getElementById(id).textContent = done;
+      // Con la tastiera si può continuare ad aggiungere; sul telefono non la si riapre.
+      if (matchMedia('(pointer: fine)').matches) document.querySelector(`.${cls.replace(' ', '.')} input`)?.focus();
+    } catch (err) { say(err.message, true); save.disabled = false; }
+  } }, kids, save, extra, message);
+  return { form, say };
+}
+
+function foodSummary(items) {
+  const t = totals(items);
+  const pct = shares(t);
+  const parts = Object.entries(MACROS).map(([k, [label, color]]) => ({ k, label, color, share: (pct?.[k] ?? 0) / 100, title: `${pct?.[k] ?? 0}%`, sub: `${label} · ${short(t[k])} g` }));
+  return h('section', { class: 'intake' }, h('h2', {}, state.date === localDate() ? 'Totale di oggi' : 'Totale del giorno'),
+    h('div', { class: 'split' }, h('div', { class: 'donut' }, donut(parts, 'Ripartizione delle calorie fra i macronutrienti'), h('div', {}, h('b', {}, nf(t.kcal)), h('span', {}, 'kcal'))),
+      h('div', { class: 'macros' }, parts.map(p => h('div', { class: 'card' }, h('span', { class: 'key' }, h('i', { style: `background:${p.color}` }), p.label), value(pct ? `${pct[p.k]} %` : '–'), h('div', { class: 'sub' }, `${short(t[p.k])} g`))),
+        h('p', { class: 'sub' }, 'Percentuali sulle calorie. I carboidrati sono stimati dalle calorie che non vengono da proteine e grassi.'))));
+}
+
+function mealSheet(meal, items) {
+  const label = MEALS[meal];
+  const day = state.date;
+  const d = mealDrafts[meal];
+  const { form, say } = draftForm(`meal-${meal}`, `meal ${meal}`, 'Aggiungi', () => {
+    if (!d.food.trim()) throw new Error('Scegli un alimento.');
+    const food = state.foods.find(f => sameName(d.food, f.name));
+    if (!food) throw new Error(`"${d.food.trim()}" non è fra i tuoi alimenti: aggiungilo in fondo alla pagina.`);
+    const record = cleanEntry(d.id ??= crypto.randomUUID(), { ...food, date: day, meal, grams: parseNumber(d.grams, 'Quantità') });
+    return async () => {
+      await saveFood('meals', record.id, record);
+      Object.assign(d, { food: '', grams: '', id: null });
+      return `${record.name} aggiunto.`;
+    };
+  }, [h('label', { class: 'measure full' }, h('span', {}, 'Alimento'), h('span', { class: 'unit' }, textInput(d, 'food', { list: 'foods', placeholder: 'Cerca…' }))),
+    numberField('Quantità', 'g', d, 'grams')]);
+  return h('section', {}, h('h2', { class: 'split-title' }, label, h('span', {}, `${nf(totals(items).kcal)} kcal`)), form,
+    items.length ? h('div', { class: 'list' }, items.map(e => h('div', { class: 'row' },
+      h('span', { class: 'mid' }, h('div', {}, e.name), h('span', { class: 'sub' }, `${short(e.grams)} g`)),
+      h('span', { class: 'end' }, h('b', {}, nf(totals([e]).kcal)), 'kcal'),
+      removeButton(`Elimina ${e.name}`, () => saveFood('meals', e.id, null), say)))) : empty('Ancora niente.'));
+}
+
+function foodSheet() {
+  const d = foodDraft;
+  const reset = () => Object.assign(d, emptyFood);
+  const { form, say } = draftForm('food-status', 'food', d.editing ? 'Salva' : 'Aggiungi', () => {
+    const input = { name: d.name };
+    if (!d.name.trim()) throw new Error('Scrivi il nome dell\'alimento.');
+    for (const [k, f] of Object.entries(NUTRIENTS)) input[k] = parseNumber(d[k], f.label);
+    const record = cleanFood(d.id ??= crypto.randomUUID(), input);
+    if (state.foods.some(f => f.id !== record.id && sameName(record.name, f.name))) throw new Error(`"${record.name}" c'è già: modificalo dall'elenco.`);
+    return async () => {
+      await saveFood('foods', record.id, record);
+      reset();
+      return `${record.name} salvato.`;
+    };
+  }, [h('label', { class: 'measure' }, h('span', {}, 'Nome'), h('span', { class: 'unit' }, textInput(d, 'name', { maxlength: 60, placeholder: 'Per esempio, Riso' }))),
+    Object.entries(NUTRIENTS).map(([k, f]) => numberField(f.label, f.unit, d, k))],
+  d.editing && h('button', { class: 'btn soft', type: 'button', onclick: () => { reset(); render(); } }, 'Annulla'));
+  const edit = f => h('button', { class: 'icon', 'aria-label': `Modifica ${f.name}`, title: 'Modifica', onclick: () => {
+    Object.assign(d, { id: f.id, name: f.name, editing: true });
+    for (const k of Object.keys(NUTRIENTS)) d[k] = String(f[k]).replace('.', ',');
+    render();
+    const first = document.querySelector('.food input');
+    first.focus({ preventScroll: true });
+    first.scrollIntoView({ block: 'center' });
+  } }, icon('edit_fill'));
+  return h('section', {}, h('h2', {}, d.editing ? 'Modifica alimento' : 'Nuovo alimento'),
+    h('p', { class: 'sub hint' }, d.editing ? 'Valori per 100 g. I pasti già registrati non cambiano.' : 'Valori per 100 g, come sull\'etichetta.'), form,
+    h('datalist', { id: 'foods' }, state.foods.map(f => h('option', { value: f.name }))),
+    state.foods.length ? [h('h3', { class: 'hint' }, `I tuoi alimenti (${state.foods.length})`), h('div', { class: 'foods' }, state.foods.map(f => h('div', { class: 'row' },
+      h('span', { class: 'mid' }, h('div', {}, f.name), h('span', { class: 'sub' }, `${short(f.kcal)} kcal · proteine ${short(f.protein)} g · grassi ${short(f.fat)} g`)),
+      edit(f), removeButton(`Elimina ${f.name}`, async () => { await saveFood('foods', f.id, null); if (d.id === f.id) reset(); }, say))))]
+      : empty('Il tuo elenco è vuoto: aggiungi il primo alimento, poi potrai usarlo nei pasti.'));
+}
+
+function foodTab() {
+  if (state.foodError) return [h('section', {}, empty(`Alimentazione non disponibile: ${state.foodError}`), h('button', { class: 'btn', onclick: () => syncFood(true) }, 'Riprova'))];
+  if (!state.foods || state.meals?.date !== state.date) return [empty('Carico i pasti…')];
+  const { items } = state.meals;
+  return [foodSummary(items), h('div', { class: 'meals' }, Object.keys(MEALS).map(k => mealSheet(k, items.filter(e => e.meal === k)))), foodSheet()];
 }
 
 const exerciseRow = e => h('button', { class: 'row', onclick: () => openExercise(e) },
@@ -310,15 +478,17 @@ function hero() {
   const { series: all } = state.data;
   const at = k => all[k]?.at(-1) ?? null;
   const night = state.data.nights.get(state.date);
-  const pill = (key, ic, tone, title, sub) => h('button', {
-    class: `pill ${tone}`, style: `--p:${Math.min(100, (at(key) ?? 0) / goals[key] * 100)}%`, onclick: () => openMetric(key) },
+  const eaten = state.meals?.date === state.date && !state.foodError ? totals(state.meals.items).kcal : null;
+  const pill = (key, ic, tone, title, sub, v = at(key), open = () => openMetric(key)) => h('button', {
+    class: `pill ${tone}`, style: `--p:${Math.min(100, (v ?? 0) / goals[key] * 100)}%`, onclick: open },
   h('span', { class: 'dot' }, icon(ic)), h('span', {}, title, sub));
   const show = key => (at(key) == null ? '–' : METRICS[key].format(at(key)));
   return h('div', { class: 'hero' },
     h('button', { class: 'ring', onclick: () => openMetric('steps'), 'aria-label': `Passi: ${show('steps')} di ${nf(goals.steps)}` }, ring(at('steps') / goals.steps, 'Passi', `di ${nf(goals.steps)}`), h('b', {}, show('steps'))),
     h('div', { class: 'pills' },
       pill('sleep', 'moon_stars_fill', 'night', h('b', {}, show('sleep')), h('em', {}, night ? `${clock(night.start)} – ${clock(night.end)}` : 'Sonno')),
-      pill('calories', 'local_fire_department_fill', 'cal', h('em', {}, 'Calorie bruciate'), h('b', {}, at('calories') == null ? '–' : nf(at('calories'))))));
+      pill('calories', 'local_fire_department_fill', 'cal', h('em', {}, 'Calorie bruciate'), h('b', {}, at('calories') == null ? '–' : nf(at('calories')))),
+      pill('intake', 'restaurant', 'eat', h('em', {}, 'Calorie ingerite'), h('b', {}, eaten == null ? '–' : nf(eaten)), eaten, () => { location.hash = 'alimentazione'; })));
 }
 
 function todayTab() {
@@ -505,13 +675,18 @@ function openSettings() {
       postButton('Scollega Google Health', '/api/disconnect'), !state.status.local && postButton('Esci', '/api/logout')])));
 }
 
-function setDate(date) { if (date && date <= localDate() && date !== state.date) { state.date = date; load(); } }
+function setDate(date) { if (date && date <= localDate() && date !== state.date) {
+  state.date = date;
+  if (state.tab === 'alimentazione') render();
+  syncFood();
+  if (state.status.connected) load();
+} }
 
 function setup() {
   const { configured, redirectUri, local } = state.status;
   return h('div', { class: 'setup' }, h('h1', {}, 'La tua salute, in una sola dashboard'),
     h('p', { class: 'sub' }, `Fytto legge i dati da Google Health in sola lettura.${local ? ' Token e dati restano su questo computer.' : ' Le misure e il collegamento a Google, cifrato, sono salvati nel tuo database.'}`),
-    h('p', { class: 'sub', style: 'margin-top:10px' }, 'Peso e misure si inseriscono a mano, anche senza collegare Google: ', h('a', { href: '#misure' }, 'apri Misure'), '.'),
+    h('p', { class: 'sub', style: 'margin-top:10px' }, 'Peso, misure e pasti si inseriscono a mano, anche senza collegare Google: ', h('a', { href: '#misure' }, 'apri Misure'), ' o ', h('a', { href: '#alimentazione' }, 'Alimentazione'), '.'),
     params.get('error') && h('div', { class: 'notice', style: 'margin-top:18px' }, params.get('error')),
     configured ? h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/oauth/start' }, 'Collega Google Health'), h('a', { class: 'btn soft', href: '/?demo' }, 'Prova con dati demo'), !local && postButton('Esci', '/api/logout'))
       : [h('section', {}, h('h2', {}, 'Prima configurazione'), h('ol', {},
@@ -540,24 +715,25 @@ function render() {
   document.body.dataset.tab = state.tab;
   if (!demo && !state.status.signedIn) return app.replaceChildren(login());
   const measuring = state.tab === 'misure';
-  if (!demo && !state.status.connected && !measuring) return app.replaceChildren(setup());
+  const manual = MANUAL.includes(state.tab);
+  if (!demo && !state.status.connected && !manual) return app.replaceChildren(setup());
   const device = state.data?.devices.find(d => d.battery != null);
   const isToday = state.date === localDate();
   const tab = { oggi: todayTab, fitness: fitnessTab, sonno: sleepTab }[state.tab];
-  const content = measuring ? measuresTab() : state.data ? tab() : [state.busy && empty('Carico i dati da Google Health…'), state.tab === 'fitness' && workoutSheet()];
-  app.replaceChildren(h('div', { class: `shell${state.busy && !measuring ? ' busy' : ''}`, 'aria-busy': String(state.busy && !measuring) },
+  const content = measuring ? measuresTab() : manual ? foodTab() : state.data ? tab() : [state.busy && empty('Carico i dati da Google Health…'), state.tab === 'fitness' && workoutSheet()];
+  app.replaceChildren(h('div', { class: `shell${state.busy && !manual ? ' busy' : ''}`, 'aria-busy': String(state.busy && !manual) },
     h('nav', { 'aria-label': 'Sezioni' }, Object.entries(TABS).map(([k, [label, ic]]) => h('button', { 'aria-current': k === state.tab ? 'page' : null, onclick: () => { location.hash = k; } }, h('span', {}, icon(ic)), label))),
     h('main', {},
       h('div', { class: 'top' }, h('header', {},
         device ? h('span', { class: 'battery', title: `${device.name ?? ''}${device.lastSync ? ` · sincronizzato ${new Date(device.lastSync).toLocaleString('it-IT')}` : ''}` }, icon('watch'), `${device.battery}%`) : h('span'),
         h('h1', {}, state.tab === 'oggi' ? 'Fytto' : TABS[state.tab][0]),
         h('div', { class: 'right' }, h('button', { class: 'icon theme', 'aria-label': 'Cambia tema chiaro o scuro', title: 'Tema chiaro o scuro', onclick: () => toggleTheme() }, icon('light_mode'), icon('dark_mode')),
-          !measuring && h('button', { class: 'icon', 'aria-label': 'Aggiorna', title: 'Aggiorna', disabled: state.busy, onclick: () => load(true) }, icon('refresh')))),
+          !manual && h('button', { class: 'icon', 'aria-label': 'Aggiorna', title: 'Aggiorna', disabled: state.busy, onclick: () => load(true) }, icon('refresh')))),
       !measuring && h('div', { class: 'bar' },
         h('div', { class: 'date' }, h('button', { class: 'icon', 'aria-label': 'Giorno precedente', onclick: () => setDate(shift(state.date, -1)) }, icon('chevron_left')),
           h('label', {}, isToday ? 'Oggi' : fmt(state.date, { weekday: 'short', day: 'numeric', month: 'long' }), h('input', { type: 'date', 'aria-label': 'Scegli una data', value: state.date, max: localDate(), onclick: e => e.target.showPicker?.(), onchange: e => setDate(e.target.value) })),
           h('button', { class: 'icon', 'aria-label': 'Giorno successivo', disabled: isToday, onclick: () => setDate(shift(state.date, 1)) }, icon('chevron_right'))),
-        state.tab === 'oggi' ? h('button', { class: 'btn soft', onclick: openSettings }, icon('edit_fill'), 'Modifica') : h('div', { class: 'seg', role: 'group', 'aria-label': 'Periodo dei grafici' }, [7, 30, 90].map(n => h('button', { 'aria-pressed': String(n === state.days), onclick: () => { if (n !== state.days) { state.days = n; load(); } } }, `${n} giorni`))))),
+        state.tab === 'oggi' ? h('button', { class: 'btn soft', onclick: openSettings }, icon('edit_fill'), 'Modifica') : !manual && h('div', { class: 'seg', role: 'group', 'aria-label': 'Periodo dei grafici' }, [7, 30, 90].map(n => h('button', { 'aria-pressed': String(n === state.days), onclick: () => { if (n !== state.days) { state.days = n; load(); } } }, `${n} giorni`))))),
       notices(), h('div', { class: 'content' }, content))));
 }
 
@@ -568,23 +744,29 @@ addEventListener('hashchange', () => {
   editing = null;
   render();
   scrollTo(0, 0);
+  if (k === 'alimentazione' && state.status?.signedIn) syncFood();
 });
 
 // Un'app installata resta aperta per giorni: quando torna in primo piano si riallinea a oggi e ai dati nuovi.
 let today = localDate();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || !state.loadedAt) return;
+  if (document.hidden || !state.status?.signedIn) return;
   const wasToday = state.date === today;
   const newDay = today !== localDate();
   today = localDate();
   if (newDay && wasToday) state.date = today;
-  if ((newDay && wasToday) || Date.now() - state.loadedAt > FRESH) load();
+  const stale = (newDay && wasToday) || Date.now() - state.loadedAt > FRESH;
+  if (newDay && state.tab === 'alimentazione') render();
+  if (stale) syncFood(true);
+  if (stale && state.status.connected) load();
 });
 
 async function start() {
   try {
     state.status = demo ? { signedIn: true, connected: true } : await api('/api/status');
+    state.loadedAt = Date.now();
     if (state.status.signedIn) {
+      syncFood();
       await Promise.all([loadMeasures().catch(e => { state.measuresError = e.message; }), loadWorkouts().catch(e => { state.workoutsError = e.message; })]);
     }
     render();

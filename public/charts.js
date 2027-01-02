@@ -165,3 +165,24 @@ export function ring(fraction, top, bottom) {
     s('text', { class: 'arc' }, s('textPath', { href: '#arc-top', startOffset: '50%', 'text-anchor': 'middle' }, top)),
     s('text', { class: 'arc on' }, s('textPath', { href: '#arc-bottom', startOffset: '50%', 'text-anchor': 'middle' }, bottom)));
 }
+
+/** Ciambella: parts = [{ share, color, title, sub }], con share da 0 a 1. Il testo al centro lo mette chi la usa. */
+export function donut(parts, label) {
+  const r = 84;
+  const shown = parts.filter(p => p.share > 0);
+  const gap = shown.length > 1 ? 3 / r : 0; // stacco fra gli spicchi
+  const at = a => `${100 + r * Math.sin(a)} ${100 - r * Math.cos(a)}`;
+  let turn = 0;
+  return s('svg', { viewBox: '0 0 200 200', role: 'group', 'aria-label': label },
+    !shown.length && s('circle', { cx: 100, cy: 100, r, fill: 'none', stroke: 'var(--track)', 'stroke-width': 26 }),
+    shown.map(p => {
+      const from = turn * 2 * Math.PI + gap / 2;
+      turn += p.share;
+      const to = Math.max(from + 0.01, turn * 2 * Math.PI - gap / 2);
+      const half = (from + to) / 2; // due archi: uno solo non può chiudere il cerchio
+      const big = half - from > Math.PI ? 1 : 0;
+      const show = e => tip(e.clientX, e.clientY, p.title, p.sub);
+      return s('path', { d: `M${at(from)}A${r} ${r} 0 ${big} 1 ${at(half)}A${r} ${r} 0 ${big} 1 ${at(to)}`, fill: 'none', stroke: p.color, 'stroke-width': 26,
+        role: 'img', 'aria-label': `${p.sub}: ${p.title}`, onpointermove: show, onpointerleave: hideTip });
+    }));
+}

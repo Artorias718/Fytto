@@ -4,7 +4,7 @@ import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 const root = new URL('../', import.meta.url);
 const dist = new URL('dist/', root);
 await mkdir(new URL('fonts/', dist), { recursive: true });
-for (const f of ['app.js', 'theme.js', 'health.js', 'demo.js', 'charts.js', 'icons.js', 'measures.js', 'favicon.svg', 'fonts/google-sans-flex.woff2']) await cp(new URL(`public/${f}`, root), new URL(f, dist));
+for (const f of ['app.js', 'theme.js', 'health.js', 'demo.js', 'charts.js', 'icons.js', 'measures.js', 'food.js', 'favicon.svg', 'fonts/google-sans-flex.woff2']) await cp(new URL(`public/${f}`, root), new URL(f, dist));
 await writeFile(new URL('style.css', dist), (await readFile(new URL('public/style.css', root), 'utf8')).replace('url(/fonts/', 'url(fonts/'));
 await writeFile(new URL('index.html', dist), (await readFile(new URL('public/index.html', root), 'utf8'))
   .replace(/<link rel="(preload|manifest|apple-touch-icon)".*\n/g, '')

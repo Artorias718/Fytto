@@ -12,9 +12,13 @@ function memoryStore() {
   const kv = new Map();
   const days = new Map();
   const workouts = new Map();
+  const foods = new Map();
+  const meals = new Map();
   return { kv, get: async k => kv.get(k) ?? null, set: async (k, v) => { kv.set(k, v); }, remove: async k => { kv.delete(k); },
     listMeasures: async () => [...days.values()], putMeasure: async r => { days.set(r.date, r); }, removeMeasure: async d => { days.delete(d); },
-    listWorkouts: async () => [...workouts.values()], putWorkout: async r => { workouts.set(r.id, r); }, removeWorkout: async id => { workouts.delete(id); } };
+    listWorkouts: async () => [...workouts.values()], putWorkout: async r => { workouts.set(r.id, r); }, removeWorkout: async id => { workouts.delete(id); },
+    listFoods: async () => [...foods.values()], putFood: async r => { foods.set(r.id, r); }, removeFood: async id => { foods.delete(id); },
+    listMeals: async d => [...meals.values()].filter(m => m.date === d), putMeal: async r => { meals.set(r.id, r); }, removeMeal: async id => { meals.delete(id); } };
 }
 function client(handle, base = ORIGIN) {
   const jar = new Map();
@@ -44,7 +48,7 @@ async function signIn(c, path = '/oauth/login') {
 
 test('senza login non si legge né si scrive nulla', async () => {
   const c = client(createHandler({ config, store: memoryStore() }));
-  for (const [path, method] of [['/api/dashboard?date=2026-01-01&days=7&tz=Europe/Rome', 'GET'], ['/api/measures', 'GET'], ['/api/measures/2026-01-01', 'PUT'], ['/api/measures/2026-01-01', 'DELETE'], ['/api/workouts', 'GET'], ['/api/workouts/0f8fad5b-d9cb-469f-a165-70867728950e', 'PUT'], ['/api/workouts/0f8fad5b-d9cb-469f-a165-70867728950e', 'DELETE'], ['/api/disconnect', 'POST'], ['/api/index?route=/api/measures', 'GET']]) {
+  for (const [path, method] of [['/api/dashboard?date=2026-01-01&days=7&tz=Europe/Rome', 'GET'], ['/api/measures', 'GET'], ['/api/measures/2026-01-01', 'PUT'], ['/api/measures/2026-01-01', 'DELETE'], ['/api/workouts', 'GET'], ['/api/workouts/0f8fad5b-d9cb-469f-a165-70867728950e', 'PUT'], ['/api/workouts/0f8fad5b-d9cb-469f-a165-70867728950e', 'DELETE'], ['/api/foods', 'GET'], ['/api/meals?date=2026-01-01', 'GET'], ...['foods', 'meals'].flatMap(k => ['PUT', 'DELETE'].map(m => [`/api/${k}/0f8fad5b-d9cb-469f-a165-70867728950e`, m])), ['/api/disconnect', 'POST'], ['/api/index?route=/api/measures', 'GET']]) {
     const res = await c.go(path, { method, body: method === 'PUT' ? '{"weight":70}' : undefined });
     assert.equal(res.status, 401, path);
     assert.equal((await res.json()).reason, 'LOGIN');
@@ -81,6 +85,22 @@ test('il proprietario entra, collega Google e gestisce le misure', async t => {
   assert.equal((await rep({ date: '2026-01-01', dips: 5 }, 'abc')).status, 400);
   assert.equal((await c.go(`/api/workouts/${id}`, { method: 'DELETE' })).status, 200);
   assert.deepEqual(await (await c.go('/api/workouts')).json(), []);
+
+  const send = (kind, body, to = id) => c.go(`/api/${kind}/${to}`, { method: 'PUT', body: JSON.stringify(body) });
+  const rice = { name: ' Riso  basmati ', kcal: 350, protein: 7, fat: 0.6 };
+  assert.equal((await send('foods', { ...rice, altro: 1 })).status, 200);
+  assert.deepEqual(await (await c.go('/api/foods')).json(), [{ id, name: 'Riso basmati', kcal: 350, protein: 7, fat: 0.6 }]);
+  for (const bad of [null, { ...rice, name: ' ' }, { ...rice, name: 'x'.repeat(61) }, { ...rice, kcal: undefined }, { ...rice, kcal: '350' }, { ...rice, fat: -1 }, { ...rice, protein: 60, fat: 60 }, { ...rice, kcal: 20, protein: 30 }, { ...rice, name: 'kJ', kcal: 900, protein: 7, fat: 1 }]) assert.equal((await send('foods', bad)).status, 400, JSON.stringify(bad));
+  const entry = { ...rice, date: '2026-01-01', meal: 'lunch', grams: 80 };
+  assert.equal((await send('meals', entry)).status, 200);
+  for (const bad of [{ ...entry, meal: 'toString' }, { ...entry, grams: 0 }, { ...entry, grams: '80' }, { ...entry, date: '2026-02-31' }]) assert.equal((await send('meals', bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await send('meals', entry, 'abc')).status, 400);
+  assert.equal((await c.go(`/api/foods/${id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await (await c.go('/api/meals?date=2026-01-01')).json())[0].name, 'Riso basmati', 'il pasto resta anche senza l\'alimento');
+  assert.deepEqual(await (await c.go('/api/meals?date=2026-01-02')).json(), []);
+  assert.equal((await c.go('/api/meals')).status, 400);
+  assert.equal((await c.go(`/api/meals/${id}`, { method: 'DELETE' })).status, 200);
+  assert.deepEqual(await (await c.go('/api/meals?date=2026-01-01')).json(), []);
   assert.equal((await c.go('/api/dashboard?date=2026-01-01&days=7&tz=Marte/Base')).status, 400);
   assert.equal((await c.go('/api/dashboard?date=2026-01-01&days=7&tz=Europe/Rome')).status, 200);
 
